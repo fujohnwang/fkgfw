@@ -4,6 +4,8 @@
 
 也可单独部署 **DSVPN v2**，或将它追加到已有服务器。DSVPN 服务和配套客户端下载由独立的 systemd 单元运行。
 
+**NaiveProxy** 使用独立入口 `install_naiveproxy.sh`，专门安装上游 Caddy + Naive forwardproxy，不经过下面的协议组合菜单。
+
 ## 安装
 
 需要使用 systemd 的 Linux 服务器、root 权限，支持 x86_64、aarch64、armv7l。脚本自动补齐 curl、jq、openssl、flock 等依赖。
@@ -69,6 +71,61 @@ VLESS TLS + Vision 和 AnyTLS 均使用普通 TLS、受信任证书和服务器�
 - 客户端 JSON、Mihomo YAML/JSON 和分享链接均使用真实证书校验。Cloudflare Origin CA 证书不能替代这里的公开受信任证书。
 
 本选项不配置 Xray 的静态网站 fallback；VLESS TLS + Vision 与 Reality 为独立可选节点。
+
+## 独立安装 NaiveProxy
+
+**安装、更新（`--update`）和查看客户端配置（`--show-client`）都需要 root 权限。** 安装器会安装依赖、创建服务账号、写入系统目录并管理 systemd 服务。普通用户使用 `sudo` 执行：
+
+```bash
+sudo bash install_naiveproxy.sh
+```
+
+如果已经以 root 登录，直接运行 `bash install_naiveproxy.sh` 即可，更新和查看配置时也可以省略 `sudo`。查看帮助（`--help`）不需要 root 权限。
+
+这个脚本可单独复制运行，不依赖 `lib/`。支持 **Linux x86_64 / ARM64（aarch64）+ systemd**，自动识别架构并安装 apt/dnf 系统所需依赖：
+
+- **x86_64**：下载 [Naive 上游提供的 Caddy forwardproxy](https://github.com/klzgrad/forwardproxy/releases/latest)，核验发布包 SHA-256。
+- **ARM64**：上游尚未提供该架构成品包，因此自动按选定发布标签下载源码，使用其指定的 Caddy 版本和两项补丁构建。Go 工具链从官方获取并校验 SHA-256，xcaddy 和依赖使用 Go checksum database 校验；构建环境位于临时目录，不替换系统 Go。编译限制并行度以降低内存占用，但首次安装和每次更新仍需额外时间、内存、磁盘及对 GitHub、go.dev、proxy.golang.org、sum.golang.org 的网络访问。
+
+两种架构均检查 ELF 架构和 forwardproxy 插件，完成构建与配置检查后才替换服务；ARM64 构建失败不影响已安装服务。版本与构建来源记录在 `/etc/fkgfw-naiveproxy/build-info.json`。不支持 32 位 ARMv7。
+
+首次填写自有域名和 HTTPS 端口（默认 **443/TCP**），脚本生成随机账号和密码、配置普通静态网页、申请 Let's Encrypt 证书并启用开机启动。HTTPS 证书校验通过才报告成功；失败时回滚并保留诊断备份。Naive 客户端按上游设计使用 Chromium 网络栈；这里的服务端为支持 Naive 的 Caddy，并非另一个 sing-box 入站。
+
+- 域名的 A/AAAA 必须全部指向本机；Cloudflare 使用灰云「仅 DNS」。无有效 IPv6 时移除 AAAA。公网 IP 探测受限时，可以使用 `sudo env SERVER_ADDRESS=203.0.113.10 bash install_naiveproxy.sh`。
+- 安全组和防火墙必须放行 **TCP 80** 和所选 HTTPS 端口。TCP 80 固定用于 HTTP-01 自动签发/续期和网页重定向；本脚本不修改防火墙、不启用 HTTP/3，也不提供通用 UDP 转发。
+- 脚本不会停止其他服务或修改 `install.sh` 的部署。Reality 已占用 TCP 443 时，可以填写其他 HTTPS 端口；TCP 80 必须空闲。现有 sing-box 若正在使用 HTTP-01，即使暂未监听 TCP 80，也会拒绝安装，避免破坏后续续期。也应避免与其他使用 TCP 80 的定时签证书程序共用该端口。
+- 独立服务为 `fkgfw-naiveproxy.service`，程序为 `/usr/local/bin/fkgfw-naiveproxy-caddy`，配置位于 `/etc/fkgfw-naiveproxy`，证书缓存位于 `/var/lib/fkgfw-naiveproxy`。原来的 Caddy、sing-box、cloudflared 和 DSVPN 不受接管。`migration.sh` 不负责这个独立部署。
+- 站点内容位于 `/etc/fkgfw-naiveproxy/www`。代理配置仅允许 root 和专用服务账号读取；客户端 JSON 仅 root 可读。备份位于 `/var/backups/fkgfw/naiveproxy.*`，包含认证信息，请保密。
+
+安装结束会输出 **Windows / macOS / Linux 官方客户端下载链接、校验值和完整客户端 JSON**。客户端下载元数据不可用时仍提供官方发布页，不回滚已就绪的服务。按客户端系统和 CPU 选择文件，解压后将输出的 JSON 保存为 `config.json`，运行：
+
+```bash
+# macOS / Linux
+chmod +x naive
+./naive config.json
+```
+
+Windows PowerShell 使用 `.\naive.exe config.json`。程序运行期间，本地 SOCKS5 入口为 `127.0.0.1:1080`。可在另一个终端验证：
+
+```bash
+curl --noproxy '' --proxy socks5h://127.0.0.1:1080 https://example.com/
+```
+
+FlClash/Mihomo 不能直接导入 Naive 节点。需要先运行官方 Naive 客户端，再使用脚本输出的本地 SOCKS5 节点示例并加入策略组。启用 TUN 时，必须让 Naive 程序连接 VPS 的流量绕过 TUN/代理，避免回环；首次验证可先关闭 TUN。不要公开分享包含密码的 JSON。
+
+```bash
+# 重复运行默认只展示现有配置，不更换密码、不重新安装
+sudo bash install_naiveproxy.sh
+sudo bash install_naiveproxy.sh --show-client
+
+# 更新服务端，保留域名、端口、账号密码和站点；失败会恢复旧版本
+sudo bash install_naiveproxy.sh --update
+
+sudo systemctl status fkgfw-naiveproxy --no-pager
+sudo journalctl -u fkgfw-naiveproxy -n 60 --no-pager
+```
+
+证书由服务自动续期。客户端应从官方发布页保持更新，以跟进 Chromium 网络特征；服务端更新不会更新你的电脑上的客户端。Naive 仍直连 VPS，无法保证绕过 IP 封锁，也不会提升套餐带宽。
 
 ## 管理已有安装
 
@@ -188,8 +245,10 @@ journalctl -u cloudflared -n 50
 
 ## 验证
 
+NaiveProxy 使用独立的 `tests/naiveproxy.Dockerfile` 和 `tests/test-naiveproxy.sh`。在一次性 Linux x86_64 或 ARM64 容器中运行测试，挂载仓库到 `/work`（只读）、官方发布元数据与对应压缩包到 `/fixtures`（文件命名见测试开头），设置 `FKGFW_CONTAINER_TEST=1` 并添加 `--cap-add NET_ADMIN`，仅用于容器内测试地址。ARM64 先用脚本的真实 `np_download_server` 构建一次，把输出的 `caddy`、`LICENSE`、`build-info.json` 放在 `/fixtures/arm64-build/`；重复的回滚用例复用该产物，客户端使用官方 ARM64 包。测试会核验摘要与二进制架构，再验证真实 Naive 流量、构建失败保护和安装/更新回滚；其中 systemctl 调度采用模拟，公网 ACME 替换为本地受信任 CA。
+
 ```bash
-bash -n install.sh reality_hy2_ws.sh migration.sh cleanup.sh lib/*.sh
+bash -n install.sh reality_hy2_ws.sh install_naiveproxy.sh migration.sh cleanup.sh lib/*.sh
 python3 tests/test-updates.py
 python3 tests/test-combinations.py
 python3 tests/test-cleanup.py

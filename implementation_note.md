@@ -26,3 +26,9 @@
 - 随附的 darkhttpd 在客户端响应中明确指定下载名 `dsvpn`，也覆盖断点续传。工具的 SHA-256 位于版本目录根部；四个平台的客户端仍使用各自原有的校验值。
 - 菜单 4 通过 SSH 账号的权限创建私有导出目录，复制当前 VPN 对应的客户端及共享密钥，供 SCP 一次取走。每次导出独立，取回后由账号按提示删除副本。公开下载源站仍只挂载白名单文件。
 - DSVPN 2.2.0 默认按方向探测 KCP 可用 UDP 负载；诊断和固定 1200 字节对照模式可在 server.env 单独开启，修改端口时保留这两项设置。
+- 2026-11-29 Hy2 排查：373a407 安装及导出正常。新加坡/首尔两台 Tencent CVM 经 en0 绕过 TUN、关闭 SSH 压缩回传 4 MiB，分别耗时 35.26/39.07 秒（约 0.95/0.86 Mbps），美国 RackNerd 为 9.30 秒；用户确认两台 CVM 是低带宽实例，主要瓶颈指向公网出网带宽。Hy2 临时 5 Mbps 对照未稳定改善；FlClash 节点未设置 up/down，JSON 导出的固定 100 Mbps 不作用于这些节点。未调整安装逻辑、客户端参数和实际部署。
+- 2026-12-01 NaiveProxy：新增自包含的 install_naiveproxy.sh，不复用原协议菜单/Caddy，避免普通 Caddy 升级覆盖 Naive 插件。按上游现成包限制支持 Linux x86_64；默认 HTTPS/HTTP2，HTTP-01 独占 TCP 80，拒绝与 sing-box HTTP-01 共用，暂不引入 DNS API Token 或现场 Go 编译。官方客户端链接动态查询，JSON 使用本地 SOCKS5；FlClash 需额外运行 Naive 并处理 TUN 回环。重复运行保留凭据，更新失败回滚；不修改已有部署、未提交 git。
+- Naive 验证：ShellCheck、Bash/sh 入口、官方客户端经严格 TLS 校验传输 1 MiB、错误密码拒绝、普通网页、DNS/端口/证书冲突、初装与更新失败回滚、停用状态和凭据保留均通过。另用真实 systemd 容器验证专用用户、ProtectSystem/PrivateTmp 和安装/更新；证书使用本地受信任测试 CA，未实测公网 ACME 签发、未部署真实 VPS。
+- Naive ARM64：按用户确认仅扩展 aarch64/arm64，不含 ARMv7。上游无 ARM64 成品包，改为固定发布标签与其 Caddy 版本、Go 系列及补丁现场构建；官方 Go SDK 校验 SHA-256，隔离工具链/缓存并限制编译并行度，代价是安装和更新更耗时、占用更多资源。构建来源写入 build-info.json；ELF 架构检查与原有失败回滚共用，x86_64 继续下载上游成品。
+- ARM64 已用真实构建验证（Naive v2.11.7-naive2、Go 1.26.11、xcaddy v0.4.7，产物为静态 aarch64 ELF）。ARM64 与 x86_64 容器均通过官方对应架构客户端 1 MiB 传输、认证拒绝、安装/更新回滚及凭据保留；补充构建失败不影响运行服务、错误架构拒绝和旧安装无 build-info 时的回滚检查。未部署 VPS，公网 ACME 仍未实测。
+- README 明确 Naive 安装、更新及查看配置需要 root；普通用户用 sudo，root 登录可省略，--help 无需提权。仅补充现有权限行为的说明。
