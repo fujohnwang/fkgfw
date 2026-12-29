@@ -274,8 +274,30 @@ uninstall_managed() {
     echo '卸载完成。升级备份和旧 /root 原始文件保留。'
 }
 
+installer_bbr() {
+    local mode="$1" answer=''
+    if [ "$mode" = off ]; then return 0; fi
+    if [ "$mode" = auto ] && [ -t 0 ]; then
+        read -r -p '是否启用系统 TCP BBR 网络优化？[Y/n] ' answer || return 0
+        case "$answer" in ''|y|Y|yes|YES|Yes) ;; *) return 0 ;; esac
+    fi
+    if ! bash "$SCRIPT_DIR/enable_bbr.sh"; then
+        echo 'BBR 未成功启用，服务已安装。请检查上面的错误后重新运行 enable_bbr.sh。' >&2
+        if [ "$mode" = on ]; then return 1; fi
+    fi
+}
+
 installer_main() {
-    local preset="$1" choice selected tag
+    local preset="$1" choice selected tag bbr=auto dsvpn=0 arg
+    shift
+    for arg in "$@"; do
+        case "$arg" in
+            --bbr) bbr=on ;;
+            --no-bbr) bbr=off ;;
+            dsvpn) dsvpn=1 ;;
+            *) echo "未知参数：$arg" >&2; return 2 ;;
+        esac
+    done
     if [ "$EUID" -ne 0 ] || [ "$(uname -s)" != Linux ]; then
         echo '错误: 请在 Linux 服务器上以 root 权限运行。' >&2
         return 1
@@ -285,7 +307,7 @@ installer_main() {
     mkdir -p /run/lock || return 1
     exec 9>/run/lock/fkgfw.lock
     flock -n 9 || { echo '另一个安装/管理进程正在运行。' >&2; return 1; }
-    if [ "${2:-}" = dsvpn ]; then bash "$SCRIPT_DIR/lib/dsvpn.sh"; return; fi
+    if [ "$dsvpn" = 1 ]; then bash "$SCRIPT_DIR/lib/dsvpn.sh"; return; fi
     if [ -f /root/sbconfig_server.json ] && [ ! -f /etc/sing-box/config.json ]; then
         create_singbox_user || return 1
         migrate_legacy_install
@@ -296,6 +318,7 @@ installer_main() {
         if [ "$selected" = dsvpn ]; then bash "$SCRIPT_DIR/lib/dsvpn.sh"; return; fi
         configure_protocols "$selected"
         [ "$?" -eq 0 ] || return 1
+        installer_bbr "$bbr" || return 1
         show_configuration cached
         return
     fi

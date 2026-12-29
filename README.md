@@ -72,6 +72,37 @@ VLESS TLS + Vision 和 AnyTLS 均使用普通 TLS、受信任证书和服务器�
 
 本选项不配置 Xray 的静态网站 fallback；VLESS TLS + Vision 与 Reality 为独立可选节点。
 
+### TCP BBR 网络优化
+
+**一键开启 BBR**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fujohnwang/fkgfw/main/enable_bbr.sh -o enable_bbr.sh && sudo bash enable_bbr.sh
+```
+
+命令会在当前目录保存或覆盖 `enable_bbr.sh`，下载成功后自动执行。保留脚本即可查看状态或回退。
+
+`install.sh` 和 `reality_hy2_ws.sh` 在 sing-box 首次安装成功后默认启用系统级 BBR。终端提示时按 Enter 接受，输入 `n` 跳过。通过管道提供安装参数时默认开启，不额外读取输入。两个入口都可用 `--bbr` 或 `--no-bbr` 跳过这项询问，其他安装问题照常显示。
+
+```bash
+sudo bash install.sh --no-bbr
+sudo bash reality_hy2_ws.sh --bbr
+```
+
+已有服务器可以单独复制 `enable_bbr.sh` 使用。系统需提供 Bash、sysctl、flock 和支持 BBR 的 Linux 内核。内核尚未提供 BBR 时会尝试用 modprobe 加载 tcp_bbr，不会升级内核。
+
+```bash
+sudo bash enable_bbr.sh
+bash enable_bbr.sh --status
+sudo bash enable_bbr.sh --rollback
+```
+
+BBR 作用于整台机器的新 TCP 连接。脚本使用 ip 和 tc 检查第一条默认路由的网卡，优先 IPv4。识别到默认 fq_codel 或 pfifo_fast 时会将系统默认队列设为 fq，并在线重建该网卡的单队列或 mq 子队列，期间可能短暂丢包。缺少工具、检测到自定义队列或无法识别时保留队列，仅设置 BBR。
+
+首次备份在 `/var/lib/fkgfw-bbr/`，持久化文件为 `/etc/sysctl.d/99-fkgfw-bbr.conf` 和 `/etc/modules-load.d/99-fkgfw-bbr.conf`。重复执行保留首次备份。回退恢复原参数和队列类型，保留已加载的内核模块。请先核对其他 sysctl 配置是否会在开机时覆盖这些值。
+
+默认模式下优化失败会报警并继续显示服务配置。显式指定 `--bbr` 时失败会返回非零状态，已安装的服务保留。管理、更新、卸载、DSVPN 和 NaiveProxy 入口不调整 BBR。卸载后如需恢复请单独运行 `--rollback`。
+
 ## 独立安装 NaiveProxy
 
 **安装、更新（`--update`）和查看客户端配置（`--show-client`）都需要 root 权限。** 安装器会安装依赖、创建服务账号、写入系统目录并管理 systemd 服务。普通用户使用 `sudo` 执行：
@@ -254,6 +285,7 @@ python3 tests/test-combinations.py
 python3 tests/test-cleanup.py
 python3 tests/test-client-exports.py
 SING_BOX_BINARY=/path/to/sing-box python3 tests/check-configs.py
+bash tests/test-bbr.sh
 SING_BOX_BINARY=/path/to/sing-box bash tests/test-tls.sh
 SING_BOX_BINARY=/path/to/sing-box bash tests/test-tls-transaction.sh
 SING_BOX_BINARY=/path/to/sing-box bash tests/test-shadowsocks.sh
